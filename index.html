@@ -488,7 +488,7 @@
 
     <p class="hint" style="margin-top:10px">
       저장소 <a href="https://github.com/butcherkorea/Leebutcher" target="_blank" rel="noopener">butcherkorea/Leebutcher</a> ·
-      DB <a href="https://supabase.com/dashboard/project/tfgwcjusxvqiexdbcvdl" target="_blank" rel="noopener">ai-group-chat (Supabase)</a> ·
+      DB <a href="https://supabase.com/dashboard/project/aaaxzwoxpgiodmrwyzwn" target="_blank" rel="noopener">단톡방2 (Supabase)</a> ·
       테이블 <code>public.chat_messages</code>
     </p>
   </div>
@@ -516,8 +516,8 @@
   "use strict";
 
   /* ───────── 설정 ───────── */
-  var SUPABASE_URL = "https://tfgwcjusxvqiexdbcvdl.supabase.co";
-  var SUPABASE_KEY = "sb_publishable__NO1HNS8YKdpsLlC-xB0xg_AWJVCLYJ"; // 공개용 키 (anon/publishable) — RLS가 읽기·쓰기만 허용
+  var SUPABASE_URL = "https://aaaxzwoxpgiodmrwyzwn.supabase.co";
+  var SUPABASE_KEY = "sb_publishable_ePcAhEsUItFXYoL0ERmG_A_Upcgftqn"; // 공개용 키 (anon/publishable) — RLS가 읽기·쓰기만 허용
   var TABLE = "chat_messages";
   var DEFAULT_ROOM = "leebutcher";
   var POLL_MS = 2000;            // 실시간 구독이 막혔을 때: 화면을 보고 있으면 2초마다 확인
@@ -527,7 +527,7 @@
   var FULL_REFRESH_MS = 60000;   // 가끔 전체 목록으로 다시 맞춤
   var RT_WATCHDOG_MS = 45000;    // 이 시간 동안 아무 응답이 없으면 재연결
   var LIMIT = 300;              // 최근 300개
-  var DASHBOARD = "https://supabase.com/dashboard/project/tfgwcjusxvqiexdbcvdl";
+  var DASHBOARD = "https://supabase.com/dashboard/project/aaaxzwoxpgiodmrwyzwn";
 
   var LS_NICK = "aigc.nick";
   var LS_ROOM = "aigc.room";
