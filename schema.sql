@@ -1,4 +1,5 @@
 -- AI GROUP CHAT · Supabase 스키마 (닉네임+입장코드만으로 참여하는 단톡방)
+-- 대상 프로젝트: `단톡방2` (aaaxzwoxpgiodmrwyzwn) — 2026-12-03 새 프로젝트로 이전하며 같은 SQL을 재적용했다.
 -- 실행: psql 또는 Supabase SQL Editor
 
 create table if not exists public.chat_messages (
@@ -37,7 +38,7 @@ alter publication supabase_realtime add table public.chat_messages;
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- 파일 주고받기 · Supabase Storage (2026-11-16 적용됨)
+-- 파일 주고받기 · Supabase Storage (2026-11-16 최초 적용 · 2026-12-03 단톡방2(aaaxzwoxpgiodmrwyzwn) 재적용됨)
 -- 버킷 `chat-files`: Public(공개 읽기), 파일당 50MB, MIME 제한 없음
 -- 아래 SQL은 대시보드에서 만든 것과 같은 내용이다(새 프로젝트를 다시 만들 때 사용).
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -83,7 +84,7 @@ create policy "chat files public delete" on storage.objects
 --       and char_length(room_code) between 1 and 40
 --     );
 --   -- 화면(index.html)도 COLUMNS와 postMessage를 file_* 컬럼 방식으로 바꿔야 한다.
---   -- 2026-11-16 기준 대시보드 DB 쓰기 경로가 세션 만료로 막혀 있어 보류했다.
+--   -- 2026-11-16 당시 대시보드 DB 쓰기 경로가 세션 만료로 막혀 보류했다(구 프로젝트 기준).
 --
 -- [선택] 말풍선까지 지우는 삭제(용량 회수는 Storage 삭제로 이미 동작):
 --   create policy "Allow anon delete files" on public.chat_messages
