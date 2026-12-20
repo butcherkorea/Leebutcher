@@ -1966,7 +1966,7 @@
     var b = document.createElement("b");
     b.textContent = "📎 파일 " + files.length + "개";
     var t = document.createElement("span");
-    t.textContent = " · " + (files.length && !total ? "용량 확인 중…" : fmtSize(total)) + " / 무료 1GB";
+    t.textContent = total ? " · " + fmtSize(total) + " / 무료 1GB" : " · 무료 한도 1GB";
     sum.appendChild(b);
     sum.appendChild(t);
 
@@ -1978,24 +1978,6 @@
       return;
     }
     files.forEach(function (m) { box.appendChild(fileRow(m)); });
-    fillMissingSizes(files);
-  }
-
-  /* 일반 URL 첨부 메시지는 본문에 용량이 없어서, 파일 탭을 열 때 HEAD로 Content-Length를 채운다 */
-  function fillMissingSizes(files) {
-    files.forEach(function (m) {
-      if (m.fileSize || !m.fileUrl) return;
-      if (!storagePathFromUrl(m.fileUrl)) return;
-      fetch(m.fileUrl, { method: "HEAD", cache: "no-store" })
-        .then(function (r) { return r.ok ? r.headers.get("content-length") : null; })
-        .then(function (len) {
-          var n = Number(len);
-          if (!n) return;
-          m.fileSize = n;
-          if ($("fileSheet").classList.contains("show")) renderFileSheet();
-        })
-        .catch(function () {});
-    });
   }
 
   function openFileSheet() {
