@@ -269,6 +269,7 @@
   /* ── 파일 첨부 ── */
   .attach{display:flex; flex-direction:column; gap:6px; margin-bottom:0}
   .attach + .atxt{margin-top:7px}
+  .bubble .inline-attach{margin:5px 0}
   .attach-img{
     display:block; max-width:100%; max-height:280px; border-radius:12px;
     border:1px solid var(--line); cursor:zoom-in; background:#f3f8f7;
@@ -542,10 +543,72 @@
   var BUCKET = "chat-files";
   var FILE_MAX = 50 * 1024 * 1024;      // 파일당 50MB (무료 플랜 한도)
   var IMG_EXT = /^(png|jpe?g|gif|webp|bmp|svg|avif)$/i;
-  /* 테이블 스키마를 바꾸지 않고 본문(content) 안에 파일 정보를 담는다.
+  var IMG_MAX_SIDE = 1000;              // 이미지 자동 압축: 긴 변 최대 1000px
+  var IMG_JPEG_QUALITY = 0.78;          // 이미지 자동 압축: JPEG 품질 0.78
+  /* 예전 형식(하위 호환): content 맨 앞에 ⚡FILE⚡ + JSON
      예: ⚡FILE⚡{"u":"https://.../object/public/chat-files/방코드/파일","n":"이름.pdf","s":1234,"t":"application/pdf"}
+     지금 형식: 일반 HTTPS URL만 (뮤즈 안전 점검 필터 차단 방지 — ⚡·{·} 없이)
+     예: 파일명\nhttps://.../storage/v1/object/public/chat-files/방코드/파일.jpg
      content는 계속 1~2000자라 기존 RLS 정책 그대로 동작한다. */
   var FILE_MARK = "⚡FILE⚡";
+  var CHAT_FILE_PATH_MARK = "/object/public/" + BUCKET + "/";
+  var URL_RE = /(https?:\/\/[^\s<>"']+)/;
+
+  function isChatFileUrl(u) {
+    return String(u || "").indexOf(CHAT_FILE_PATH_MARK) >= 0;
+  }
+  function fileNameFromUrl(u) {
+    try {
+      var p = String(u || "").split("?")[0].split("#")[0];
+      var last = p.split("/").pop();
+      return decodeURIComponent(last) || "파일";
+    } catch (e) { return "파일"; }
+  }
+  function hasFileExt(name) {
+    var n = String(name || "");
+    var i = n.lastIndexOf(".");
+    return i > 0 && i < n.length - 1 && /^[a-z0-9]{1,8}$/i.test(n.slice(i + 1));
+  }
+  function guessTypeFromName(name) {
+    var ext = String(name || "").split(".").pop().toLowerCase();
+    if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+    if (ext === "png") return "image/png";
+    if (ext === "gif") return "image/gif";
+    if (ext === "webp") return "image/webp";
+    if (ext === "bmp") return "image/bmp";
+    if (ext === "svg") return "image/svg+xml";
+    if (ext === "avif") return "image/avif";
+    if (ext === "pdf") return "application/pdf";
+    return "";
+  }
+
+  /* 일반 HTTPS URL 첨부 메시지 — Supabase Storage(chat-files) URL만 첨부로 본다.
+     "파일명\nURL" 형식이면 첫 줄을 파일명으로 쓰고, URL 하나만 있으면 URL 끝 이름을 쓴다. */
+  function parsePlainFile(s) {
+    var trimmed = s.trim();
+    var m = URL_RE.exec(trimmed);
+    if (!m) return null;
+    var url = m[1];
+    if (!isChatFileUrl(url)) return null;          // 다른 사이트 링크는 일반 링크로 둔다
+    var rawBefore = trimmed.slice(0, m.index);
+    var after = trimmed.slice(m.index + url.length).trim();
+    if (after) return null;                        // URL 뒤에 글이 있으면 본문 속 링크로 둔다
+    var name = fileNameFromUrl(url);
+    if (!rawBefore) {
+      // URL 하나만 있는 메시지 (확장자 없는 예시 URL은 첨부가 아님)
+      if (!hasFileExt(name)) return null;
+      return { text: "", file: { url: url, name: name, size: 0, type: guessTypeFromName(name) } };
+    }
+    // "파일명\nURL" 형식 (우리 업로더가 보내는 첨부) — URL 바로 앞의 한 줄이 파일명
+    var fm = /^([^\n]+)\n$/.exec(rawBefore);
+    if (fm) {
+      var nm = fm[1].trim();
+      if (nm && nm.length <= 200 && !URL_RE.test(nm)) {
+        return { text: "", file: { url: url, name: nm, size: 0, type: guessTypeFromName(nm) } };
+      }
+    }
+    return null;   // 본문 속 URL은 renderText가 인라인 미리보기·카드로 보여준다
+  }
 
   function parseContent(content) {
     var s = String(content == null ? "" : content);
@@ -560,7 +623,18 @@
         }
       } catch (e) {}
     }
+    var plain = parsePlainFile(s);
+    if (plain) return plain;
     return { text: s, file: null };
+  }
+
+  /* 첨부 메시지 본문 — ⚡FILE⚡·{·} 없이 "파일명\n공개 HTTPS URL" 일반 텍스트로 보낸다. */
+  function plainFileContent(file) {
+    // ⚡·{·}는 뮤즈 안전 점검 필터 오탐 방지를 위해 파일명에서도 뺀다
+    var name = String((file && file.name) || "파일")
+      .replace(/[\r\n]+/g, " ").replace(/\{/g, "(").replace(/\}/g, ")").replace(/⚡/g, "")
+      .trim().slice(0, 180) || "파일";
+    return name + "\n" + String((file && file.url) || "");
   }
 
   /* ───────── 저장소(브라우저 로컬) ───────── */
@@ -737,19 +811,39 @@
     b.classList.remove("hide");
   }
 
-  /* 링크만 앵커로, 멘션은 하이라이트, 나머지는 텍스트 노드 (innerHTML 사용 안 함) */
+  /* 링크만 앵커로, 멘션은 하이라이트, 나머지는 텍스트 노드 (innerHTML 사용 안 함)
+     본문 속 Supabase Storage(chat-files) 파일 URL은 인라인 미리보기·파일 카드로 보여준다. */
+  function appendUrlNode(el, url) {
+    if (isChatFileUrl(url)) {
+      var name = fileNameFromUrl(url);
+      if (hasFileExt(name)) {
+        var box = document.createElement("div");
+        box.className = "inline-attach";
+        box.appendChild(attachBlock({
+          fileUrl: url,
+          fileName: name,
+          fileSize: 0,
+          fileType: guessTypeFromName(name)
+        }));
+        el.appendChild(box);
+        return;
+      }
+    }
+    var a = document.createElement("a");
+    a.href = url;
+    a.textContent = url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    el.appendChild(a);
+  }
+
   function renderText(el, text) {
     var re = /(https?:\/\/[^\s<>"']+)|(@[가-힣A-Za-z0-9_]{1,12})/g;
     var last = 0, m;
     while ((m = re.exec(text)) !== null) {
       if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
       if (m[1]) {
-        var a = document.createElement("a");
-        a.href = m[1];
-        a.textContent = m[1];
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        el.appendChild(a);
+        appendUrlNode(el, m[1]);
       } else {
         var raw = m[2];
         var nm = raw.slice(1);
@@ -925,8 +1019,12 @@
       var nm = document.createElement("span");
       nm.textContent = (m.fileName || "이미지");
       nm.style.wordBreak = "break-all";
-      var sz = document.createElement("span");
-      sz.textContent = "· " + fmtSize(m.fileSize);
+      cap.appendChild(nm);
+      if (m.fileSize) {                       // 일반 URL 첨부는 용량을 모르므로 0이면 숨김
+        var sz = document.createElement("span");
+        sz.textContent = "· " + fmtSize(m.fileSize);
+        cap.appendChild(sz);
+      }
       var dl = document.createElement("a");
       dl.href = downloadUrl(m);
       dl.target = "_blank";
@@ -934,7 +1032,7 @@
       dl.textContent = "다운로드";
       dl.style.fontWeight = "800";
       dl.style.color = "#2f7a68";
-      cap.appendChild(nm); cap.appendChild(sz); cap.appendChild(dl);
+      cap.appendChild(dl);
       wrap.appendChild(cap);
       return wrap;
     }
@@ -953,10 +1051,16 @@
     var fn = document.createElement("div");
     fn.className = "fn";
     fn.textContent = m.fileName || "파일";
-    var fs = document.createElement("div");
-    fs.className = "fs";
-    fs.textContent = fmtSize(m.fileSize) + (m.fileType ? " · " + m.fileType : "");
-    meta.appendChild(fn); meta.appendChild(fs);
+    var cardMeta = [];
+    if (m.fileSize) cardMeta.push(fmtSize(m.fileSize));
+    if (m.fileType) cardMeta.push(m.fileType);
+    meta.appendChild(fn);
+    if (cardMeta.length) {
+      var fs = document.createElement("div");
+      fs.className = "fs";
+      fs.textContent = cardMeta.join(" · ");
+      meta.appendChild(fs);
+    }
     var fdl = document.createElement("div");
     fdl.className = "fdl";
     fdl.textContent = "다운로드";
@@ -999,7 +1103,7 @@
     var fs = document.createElement("div");
     fs.className = "fs upload";
     fs.setAttribute("data-pct", m.id);
-    fs.textContent = "업로드 중…";
+    fs.textContent = (m.localFile && m.localFile.status) || "업로드 중…";
     meta.appendChild(fn); meta.appendChild(fs);
     card.appendChild(fi); card.appendChild(meta);
     return card;
@@ -1347,9 +1451,7 @@
         room_code: state.room,
         sender: nick,
         badge: temp.badge,
-        content: file
-          ? FILE_MARK + JSON.stringify({ u: file.url, n: file.name, s: file.size, t: file.type })
-          : (text || "")
+        content: file ? plainFileContent(file) : (text || "")
       })
     })
       .then(function (res) {
@@ -1632,6 +1734,72 @@
     Array.prototype.slice.call(fileList).forEach(function (f) { uploadAndSend(f); });
   }
 
+  /* 이미지 자동 리사이즈·압축 — 긴 변 최대 1000px(비율 유지) 후 JPEG 품질 0.78
+     대상: image/jpeg, image/png, image/webp 등 image/* (gif·svg 제외)
+     압축본이 원본보다 작을 때만 압축본을 쓰고, 아니면 원본을 그대로 쓴다. */
+  function canCompressImage(file) {
+    var t = String((file && file.type) || "").toLowerCase();
+    var ext = safeExt(file && file.name);
+    if (t === "image/gif" || t === "image/svg+xml") return false;
+    if (ext === "gif" || ext === "svg") return false;
+    if (t.indexOf("image/") === 0) return true;
+    if (!t) return /^(png|jpe?g|webp|bmp|avif)$/.test(ext);
+    return false;
+  }
+  function jpegFileName(name) {
+    var n = String(name || "image");
+    var i = n.lastIndexOf(".");
+    var base = i > 0 ? n.slice(0, i) : n;
+    return (base || "image") + ".jpg";
+  }
+  function compressImage(file) {
+    return new Promise(function (resolve) {
+      if (!canCompressImage(file)) { resolve(file); return; }
+      var objUrl = "";
+      try { objUrl = URL.createObjectURL(file); } catch (e) { resolve(file); return; }
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var w = img.naturalWidth || img.width;
+          var h = img.naturalHeight || img.height;
+          if (!w || !h) { URL.revokeObjectURL(objUrl); resolve(file); return; }
+          var scale = Math.min(1, IMG_MAX_SIDE / Math.max(w, h));
+          var tw = Math.max(1, Math.round(w * scale));
+          var th = Math.max(1, Math.round(h * scale));
+          var canvas = document.createElement("canvas");
+          canvas.width = tw;
+          canvas.height = th;
+          var ctx = canvas.getContext("2d");
+          if (!ctx) { URL.revokeObjectURL(objUrl); resolve(file); return; }
+          ctx.fillStyle = "#ffffff";          // PNG 투명 영역은 JPEG에서 흰색으로
+          ctx.fillRect(0, 0, tw, th);
+          ctx.drawImage(img, 0, 0, tw, th);
+          canvas.toBlob(function (blob) {
+            URL.revokeObjectURL(objUrl);
+            if (!blob || blob.size >= file.size) { resolve(file); return; }  // 더 작을 때만 압축본 사용
+            var outName = jpegFileName(file.name);
+            var out;
+            try {
+              out = new File([blob], outName, { type: "image/jpeg", lastModified: Date.now() });
+            } catch (e) {
+              blob.name = outName;
+              out = blob;
+            }
+            resolve(out);
+          }, "image/jpeg", IMG_JPEG_QUALITY);
+        } catch (e) {
+          try { URL.revokeObjectURL(objUrl); } catch (e2) {}
+          resolve(file);
+        }
+      };
+      img.onerror = function () {
+        try { URL.revokeObjectURL(objUrl); } catch (e) {}
+        resolve(file);
+      };
+      img.src = objUrl;
+    });
+  }
+
   function uploadAndSend(file) {
     if (file.size > FILE_MAX) {
       toast(file.name + " — 50MB를 넘어 올릴 수 없습니다 (" + fmtSize(file.size) + ")");
@@ -1645,13 +1813,29 @@
       text: "",
       createdAt: new Date().toISOString(),
       pending: true,
-      localFile: { name: file.name, size: file.size }
+      localFile: { name: file.name, size: file.size, status: canCompressImage(file) ? "이미지 압축 중…" : "업로드 준비 중…" }
     };
     state.messages.push(tmp);
     state.atBottom = true;
     render();
     scrollBottom(true);
 
+    compressImage(file).then(function (out) {
+      var up = out || file;
+      if (up !== file) {
+        // 파일명·용량이 압축본 기준으로 바뀌면(확장자 .jpg) 화면에도 반영
+        tmp.localFile = { name: up.name, size: up.size, status: "업로드 준비 중…" };
+        render();
+        scrollBottom(true);
+      } else {
+        var st = listEl.querySelector('[data-pct="' + tmp.id + '"]');
+        if (st) st.textContent = "업로드 준비 중…";
+      }
+      doUploadFile(up, tmp);
+    });
+  }
+
+  function doUploadFile(file, tmp) {
     var path = storagePath(file.name);
     var xhr = new XMLHttpRequest();
     xhr.open("POST", STORAGE_URL + "/object/" + BUCKET + "/" + encPath(path), true);
@@ -1748,7 +1932,7 @@
     fn.textContent = m.fileName || "파일";
     var fs = document.createElement("div");
     fs.className = "fs";
-    fs.textContent = fmtSize(m.fileSize) + " · " + m.name + " · " + dayLabel(m.createdAt) + " " + timeLabel(m.createdAt);
+    fs.textContent = (m.fileSize ? fmtSize(m.fileSize) + " · " : "") + m.name + " · " + dayLabel(m.createdAt) + " " + timeLabel(m.createdAt);
     meta.appendChild(fn);
     meta.appendChild(fs);
     var btns = document.createElement("div");
@@ -1782,7 +1966,7 @@
     var b = document.createElement("b");
     b.textContent = "📎 파일 " + files.length + "개";
     var t = document.createElement("span");
-    t.textContent = " · " + fmtSize(total) + " / 무료 1GB";
+    t.textContent = " · " + (files.length && !total ? "용량 확인 중…" : fmtSize(total)) + " / 무료 1GB";
     sum.appendChild(b);
     sum.appendChild(t);
 
@@ -1794,6 +1978,24 @@
       return;
     }
     files.forEach(function (m) { box.appendChild(fileRow(m)); });
+    fillMissingSizes(files);
+  }
+
+  /* 일반 URL 첨부 메시지는 본문에 용량이 없어서, 파일 탭을 열 때 HEAD로 Content-Length를 채운다 */
+  function fillMissingSizes(files) {
+    files.forEach(function (m) {
+      if (m.fileSize || !m.fileUrl) return;
+      if (!storagePathFromUrl(m.fileUrl)) return;
+      fetch(m.fileUrl, { method: "HEAD", cache: "no-store" })
+        .then(function (r) { return r.ok ? r.headers.get("content-length") : null; })
+        .then(function (len) {
+          var n = Number(len);
+          if (!n) return;
+          m.fileSize = n;
+          if ($("fileSheet").classList.contains("show")) renderFileSheet();
+        })
+        .catch(function () {});
+    });
   }
 
   function openFileSheet() {
